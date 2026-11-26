@@ -104,6 +104,10 @@ const router = createBrowserRouter([
     </ProtectedAdminRoute>
   ),
 },
+{
+  path: '/:streamer',
+  element: <Berry />,
+},
 ])
 
 createRoot(document.getElementById('root')).render(

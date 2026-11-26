@@ -36,6 +36,7 @@ const NAV_ITEMS = [
   { id: "monthly", label: "Monthly", icon: "ti-chart-bar" },
   { id: "payments", label: "Payments", icon: "ti-wallet" },
   { id: "overlays", label: "Overlays", icon: "ti-layout" },
+  { id: "sounds", label: "Meme Sounds", icon: "ti-volume", isNew: true },
 ];
 
 /* ================================
@@ -67,6 +68,24 @@ const [paymentLoading, setPaymentLoading] = useState(false);
 const [upiId, setUpiId] = useState("");
 const [upiSaving, setUpiSaving] = useState(false);
 const [upiMessage, setUpiMessage] = useState("");
+
+// ── Meme sounds state ──
+const [masterSounds, setMasterSounds]       = useState([]);
+const [customSounds, setCustomSounds]       = useState([]);
+const [enabledSoundIds, setEnabledSoundIds] = useState([]);
+const [soundsSaving, setSoundsSaving]       = useState(false);
+const [soundsMessage, setSoundsMessage]     = useState("");
+const [soundsLoading, setSoundsLoading]     = useState(false);
+
+const [uploadName, setUploadName]           = useState("");
+const [uploadFile, setUploadFile]           = useState(null);
+const [uploading, setUploading]             = useState(false);
+const [uploadError, setUploadError]         = useState("");
+const [uploadSuccess, setUploadSuccess]     = useState("");
+const [deletingId, setDeletingId]           = useState(null);
+const fileInputRef                          = useRef(null);
+
+const currentPreviewAudio = useRef(null);
 
   const [selectedMonth,  setSelectedMonth]  = useState(() => {
     const d = new Date();
@@ -187,6 +206,194 @@ const saveUpi = async () => {
     setUpiSaving(false);
   }
 };
+
+// ── Meme sounds helpers ──
+
+const getSoundUrl = (file) => {
+  if (!file) return "";
+  if (file.startsWith("http") || file.startsWith("blob:")) return file;
+  if (file.startsWith("/uploads/")) {
+    return `${import.meta.env.VITE_BACKEND_URL}${file}`;
+  }
+  return file;
+};
+
+const loadSoundsData = async () => {
+  try {
+    setSoundsLoading(true);
+    const [masterRes, meRes] = await Promise.all([
+      fetch(`${import.meta.env.VITE_BACKEND_URL}/auth/master-sounds`),
+      fetch(`${import.meta.env.VITE_BACKEND_URL}/auth/me`, { credentials: "include" }),
+    ]);
+
+    const masterData = await masterRes.json();
+    const meData = await meRes.json();
+
+    if (masterRes.ok && Array.isArray(masterData)) {
+      setMasterSounds(masterData);
+    }
+
+    if (meRes.ok && meData.streamer) {
+      const customs = meData.streamer.customMemeSounds || [];
+      setCustomSounds(customs);
+
+      if (meData.streamer.memeSounds && meData.streamer.memeSounds.length > 0) {
+        setEnabledSoundIds(meData.streamer.memeSounds.map((s) => s.id));
+      } else if (Array.isArray(masterData)) {
+        // By default, select all sounds if not customized yet
+        setEnabledSoundIds([...customs.map((s) => s.id), ...masterData.map((s) => s.id)]);
+      }
+    }
+  } catch (err) {
+    console.error("Sounds loading error:", err);
+  } finally {
+    setSoundsLoading(false);
+  }
+};
+
+const handleUploadSound = async (e) => {
+  e.preventDefault();
+  setUploadError("");
+  setUploadSuccess("");
+
+  if (!uploadFile) {
+    setUploadError("Please select an audio file to upload.");
+    return;
+  }
+
+  const name = uploadName.trim() || uploadFile.name.replace(/\.[^/.]+$/, "");
+  if (!name) {
+    setUploadError("Please provide a name for this sound.");
+    return;
+  }
+
+  try {
+    setUploading(true);
+    const formData = new FormData();
+    formData.append("name", name);
+    formData.append("audio", uploadFile);
+
+    const res = await fetch(`${import.meta.env.VITE_BACKEND_URL}/auth/upload-meme-sound`, {
+      method: "POST",
+      credentials: "include",
+      body: formData,
+    });
+
+    const data = await res.json();
+    if (!res.ok) {
+      throw new Error(data.message || "Failed to upload sound");
+    }
+
+    setUploadSuccess(`"${data.sound.name}" uploaded successfully!`);
+    setUploadName("");
+    setUploadFile(null);
+    if (fileInputRef.current) fileInputRef.current.value = "";
+
+    setCustomSounds(data.customMemeSounds || []);
+    if (data.sound?.id) {
+      setEnabledSoundIds((prev) => [...prev, data.sound.id]);
+    }
+    setStreamer((prev) =>
+      prev ? { ...prev, customMemeSounds: data.customMemeSounds, memeSounds: data.memeSounds } : prev
+    );
+  } catch (err) {
+    setUploadError(err.message);
+  } finally {
+    setUploading(false);
+  }
+};
+
+const handleDeleteCustomSound = async (soundId) => {
+  const confirmed = window.confirm("Are you sure you want to delete this custom meme sound?");
+  if (!confirmed) return;
+
+  try {
+    setDeletingId(soundId);
+    const res = await fetch(`${import.meta.env.VITE_BACKEND_URL}/auth/meme-sound/${soundId}`, {
+      method: "DELETE",
+      credentials: "include",
+    });
+
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.message || "Failed to delete sound");
+
+    setCustomSounds(data.customMemeSounds || []);
+    setEnabledSoundIds((prev) => prev.filter((id) => id !== soundId));
+    setStreamer((prev) =>
+      prev ? { ...prev, customMemeSounds: data.customMemeSounds, memeSounds: data.memeSounds } : prev
+    );
+  } catch (err) {
+    alert(err.message);
+  } finally {
+    setDeletingId(null);
+  }
+};
+
+const saveSounds = async () => {
+  try {
+    setSoundsSaving(true);
+    setSoundsMessage("");
+
+    const res = await fetch(
+      `${import.meta.env.VITE_BACKEND_URL}/auth/meme-sounds`,
+      {
+        method: "PATCH",
+        credentials: "include",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ soundIds: enabledSoundIds }),
+      }
+    );
+
+    const data = await res.json();
+
+    if (!res.ok) throw new Error(data.message || "Failed to save sounds");
+
+    setSoundsMessage("Meme sounds saved successfully!");
+    setStreamer((prev) => (prev ? { ...prev, memeSounds: data.memeSounds } : prev));
+  } catch (err) {
+    setSoundsMessage(err.message);
+  } finally {
+    setSoundsSaving(false);
+  }
+};
+
+const toggleSound = (soundId) => {
+  setEnabledSoundIds((prev) =>
+    prev.includes(soundId)
+      ? prev.filter((id) => id !== soundId)
+      : [...prev, soundId]
+  );
+};
+
+const selectAllSounds = () => {
+  const allIds = [
+    ...customSounds.map((s) => s.id),
+    ...masterSounds.map((s) => s.id),
+  ];
+  setEnabledSoundIds(allIds);
+};
+
+const deselectAllSounds = () => {
+  setEnabledSoundIds([]);
+};
+
+const previewSound = (file) => {
+  if (currentPreviewAudio.current) {
+    currentPreviewAudio.current.pause();
+    currentPreviewAudio.current.currentTime = 0;
+  }
+  const audioUrl = getSoundUrl(file);
+  const audio = new Audio(audioUrl);
+  audio.volume = 0.5;
+  currentPreviewAudio.current = audio;
+  audio.play().catch(() => {});
+};
+
+useEffect(() => {
+  if (authenticated === true && activeView === "sounds") {
+    loadSoundsData();
+  }
+}, [authenticated, activeView]);
 
   // fetch old tips
   const getTips = async () => {
@@ -446,7 +653,12 @@ const saveUpi = async () => {
                   }`}
               >
                 <i className={`ti ${item.icon} text-base`} aria-hidden="true" />
-                {item.label}
+                <span>{item.label}</span>
+                {item.isNew && (
+                  <span className="ml-auto text-[9px] font-extrabold uppercase tracking-wider px-1.5 py-0.5 rounded bg-gradient-to-r from-pink-500 to-purple-500 text-white shadow-[0_0_10px_rgba(236,72,153,0.45)] animate-pulse leading-none">
+                    NEW
+                  </span>
+                )}
                 {item.id === "live" && newTips.length > 0 && (
                   <span className="ml-auto text-[10px] font-semibold bg-red-500 text-white rounded-full px-1.5 py-px leading-[18px]">
                     {newTips.length}
@@ -808,6 +1020,314 @@ const saveUpi = async () => {
                 createGoal={createGoal}
               />
 
+            </div>
+          )}
+
+          {/* ── MEME SOUNDS ── */}
+          {activeView === "sounds" && (
+            <div className="flex flex-col gap-6 max-w-3xl">
+
+              {/* Upload Card */}
+              <div className="bg-[#161616] border border-white/[0.07] rounded-xl overflow-hidden">
+                <div className="px-5 py-4 border-b border-white/[0.07]">
+                  <p className="text-[13px] font-medium text-white flex items-center gap-2">
+                    <i className="ti ti-upload text-purple-400" />
+                    Upload Custom Meme Sound
+                  </p>
+                  <p className="text-[11px] text-gray-500 mt-1">
+                    Upload your own audio clip (.mp3, .wav, .ogg, .m4a up to 6MB).
+                    It will be immediately available for your tippers to choose on your tip page!
+                  </p>
+                </div>
+
+                <form onSubmit={handleUploadSound} className="p-5 flex flex-col gap-4">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-[11px] text-gray-400 mb-1.5 font-medium">
+                        Sound Name
+                      </label>
+                      <input
+                        type="text"
+                        maxLength={40}
+                        value={uploadName}
+                        onChange={(e) => setUploadName(e.target.value)}
+                        placeholder="e.g. My Epic Laugh"
+                        className="w-full px-3 py-2 bg-[#111] border border-white/[0.07] rounded-lg text-[13px] text-white placeholder-gray-600 outline-none focus:border-purple-500/50"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block text-[11px] text-gray-400 mb-1.5 font-medium">
+                        Audio File
+                      </label>
+                      <input
+                        ref={fileInputRef}
+                        type="file"
+                        accept=".mp3,.wav,.ogg,.m4a,.aac,.webm,audio/*"
+                        onChange={(e) => setUploadFile(e.target.files?.[0] || null)}
+                        className="w-full px-2 py-1.5 bg-[#111] border border-white/[0.07] rounded-lg text-[12px] text-gray-300 file:mr-2.5 file:py-1 file:px-2.5 file:rounded-md file:border-0 file:text-[11px] file:font-semibold file:bg-purple-600 file:text-white hover:file:bg-purple-700 cursor-pointer"
+                      />
+                    </div>
+                  </div>
+
+                  {uploadError && (
+                    <p className="text-[12px] text-red-400 bg-red-500/10 border border-red-500/20 px-3 py-2 rounded-lg">
+                      {uploadError}
+                    </p>
+                  )}
+
+                  {uploadSuccess && (
+                    <p className="text-[12px] text-green-400 bg-green-500/10 border border-green-500/20 px-3 py-2 rounded-lg">
+                      {uploadSuccess}
+                    </p>
+                  )}
+
+                  <div className="flex justify-end">
+                    <button
+                      type="submit"
+                      disabled={uploading || !uploadFile}
+                      className="px-4 py-2 rounded-lg bg-gradient-to-r from-purple-500 to-pink-500 hover:from-purple-600 hover:to-pink-600 text-white text-[12px] font-semibold transition disabled:opacity-50 flex items-center gap-1.5"
+                    >
+                      {uploading ? (
+                        <>
+                          <div className="w-3.5 h-3.5 border-2 border-white border-t-transparent rounded-full animate-spin" />
+                          Uploading…
+                        </>
+                      ) : (
+                        <>
+                          <span>⬆</span> Upload Sound
+                        </>
+                      )}
+                    </button>
+                  </div>
+                </form>
+              </div>
+
+              {/* Custom Sounds (if any) */}
+              {customSounds.length > 0 && (
+                <div className="bg-[#161616] border border-white/[0.07] rounded-xl overflow-hidden">
+                  <div className="px-5 py-3.5 border-b border-white/[0.07] flex items-center justify-between">
+                    <div>
+                      <p className="text-[13px] font-medium text-white flex items-center gap-2">
+                        <span>🎙️</span> Your Uploaded Sounds
+                        <span className="text-[10px] font-semibold bg-purple-500/20 text-purple-300 px-2 py-0.5 rounded-full border border-purple-500/30">
+                          {customSounds.length}
+                        </span>
+                      </p>
+                      <p className="text-[11px] text-gray-500 mt-0.5">
+                        These are custom sounds you uploaded. Check to enable them on your tip page.
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="p-4 grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    {customSounds.map((sound) => {
+                      const enabled = enabledSoundIds.includes(sound.id);
+                      const isDeleting = deletingId === sound.id;
+
+                      return (
+                        <div
+                          key={sound.id}
+                          className={`flex items-center gap-3 p-3 rounded-xl border transition-all cursor-pointer ${
+                            enabled
+                              ? "border-purple-500/50 bg-purple-500/10"
+                              : "border-white/[0.07] bg-white/[0.02] hover:bg-white/[0.04]"
+                          }`}
+                          onClick={() => toggleSound(sound.id)}
+                        >
+                          {/* Checkbox */}
+                          <div
+                            className={`w-4 h-4 rounded border shrink-0 flex items-center justify-center transition-colors ${
+                              enabled
+                                ? "bg-purple-500 border-purple-500"
+                                : "border-gray-600"
+                            }`}
+                          >
+                            {enabled && (
+                              <svg width="10" height="10" viewBox="0 0 10 10" fill="none">
+                                <path d="M2 5L4 7L8 3" stroke="white" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+                              </svg>
+                            )}
+                          </div>
+
+                          {/* Info */}
+                          <div className="flex-1 min-w-0">
+                            <p className="text-[12px] font-medium text-white truncate">
+                              {sound.name}
+                            </p>
+                            <span className="text-[10px] text-purple-400">Custom Upload</span>
+                          </div>
+
+                          {/* Preview */}
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              previewSound(sound.file);
+                            }}
+                            className="shrink-0 w-7 h-7 rounded-lg bg-white/[0.06] hover:bg-white/[0.15] flex items-center justify-center transition-colors text-[11px] text-white"
+                            title="Preview sound"
+                          >
+                            ▶
+                          </button>
+
+                          {/* Delete */}
+                          <button
+                            type="button"
+                            disabled={isDeleting}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              handleDeleteCustomSound(sound.id);
+                            }}
+                            className="shrink-0 w-7 h-7 rounded-lg bg-red-500/10 hover:bg-red-500/20 text-red-400 flex items-center justify-center transition-colors text-[11px]"
+                            title="Delete custom sound"
+                          >
+                            {isDeleting ? "…" : "✕"}
+                          </button>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              {/* Master Sounds Catalogue */}
+              <div className="bg-[#161616] border border-white/[0.07] rounded-xl overflow-hidden">
+                <div className="px-5 py-4 border-b border-white/[0.07] flex items-center justify-between">
+                  <div>
+                    <p className="text-[13px] font-medium text-white flex items-center gap-2">
+                      <span>🔊</span> Platform Meme Sounds
+                    </p>
+                    <p className="text-[11px] text-gray-500 mt-0.5">
+                      Select which built-in meme sounds to display on your page.
+                    </p>
+                  </div>
+
+                  <span className="text-[11px] text-gray-500">
+                    {enabledSoundIds.length} enabled in total
+                  </span>
+                </div>
+
+                <div className="px-5 py-3 flex items-center gap-3 border-b border-white/[0.07]">
+                  <button
+                    type="button"
+                    onClick={selectAllSounds}
+                    className="px-3 py-1.5 rounded-lg border border-white/[0.07] text-[12px] text-gray-400 hover:text-white hover:border-white/20 transition-colors"
+                  >
+                    Select All
+                  </button>
+                  <button
+                    type="button"
+                    onClick={deselectAllSounds}
+                    className="px-3 py-1.5 rounded-lg border border-white/[0.07] text-[12px] text-gray-400 hover:text-white hover:border-white/20 transition-colors"
+                  >
+                    Deselect All
+                  </button>
+                </div>
+
+                {/* Sound Grid */}
+                <div className="p-5">
+                  {soundsLoading ? (
+                    <p className="text-[13px] text-gray-600 py-4">Loading sounds…</p>
+                  ) : (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
+                      {masterSounds.map((sound) => {
+                        const enabled = enabledSoundIds.includes(sound.id);
+                        return (
+                          <div
+                            key={sound.id}
+                            className={`flex items-center gap-3 p-3 rounded-xl border transition-all cursor-pointer ${
+                              enabled
+                                ? "border-purple-500/50 bg-purple-500/10"
+                                : "border-white/[0.07] bg-white/[0.02] hover:bg-white/[0.04]"
+                            }`}
+                            onClick={() => toggleSound(sound.id)}
+                          >
+                            {/* Checkbox */}
+                            <div
+                              className={`w-4 h-4 rounded border shrink-0 flex items-center justify-center transition-colors ${
+                                enabled
+                                  ? "bg-purple-500 border-purple-500"
+                                  : "border-gray-600"
+                              }`}
+                            >
+                              {enabled && (
+                                <svg width="10" height="10" viewBox="0 0 10 10" fill="none">
+                                  <path d="M2 5L4 7L8 3" stroke="white" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+                                </svg>
+                              )}
+                            </div>
+
+                            {/* Info */}
+                            <div className="flex-1 min-w-0">
+                              <p className="text-[12px] font-medium text-white truncate">
+                                {sound.name}
+                              </p>
+                            </div>
+
+                            {/* Preview */}
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                previewSound(sound.file);
+                              }}
+                              className="shrink-0 w-7 h-7 rounded-lg bg-white/[0.06] hover:bg-white/[0.15] flex items-center justify-center transition-colors"
+                              title="Preview"
+                            >
+                              <span className="text-[12px]">▶</span>
+                            </button>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+
+                {/* Save */}
+                <div className="px-5 py-4 border-t border-white/[0.07] flex items-center gap-3">
+                  <button
+                    type="button"
+                    onClick={saveSounds}
+                    disabled={soundsSaving}
+                    className="px-5 py-2.5 rounded-lg bg-white text-black text-[13px] font-medium hover:bg-gray-100 disabled:opacity-50 transition-colors"
+                  >
+                    {soundsSaving ? "Saving…" : "Save Changes"}
+                  </button>
+
+                  {soundsMessage && (
+                    <p
+                      className={`text-[12px] ${
+                        soundsMessage.toLowerCase().includes("success")
+                          ? "text-green-400"
+                          : "text-red-400"
+                      }`}
+                    >
+                      {soundsMessage}
+                    </p>
+                  )}
+                </div>
+              </div>
+
+              {/* Tip Page Link Card */}
+              {streamer && (
+                <div className="bg-[#161616] border border-white/[0.07] rounded-xl p-5 flex items-center justify-between">
+                  <div>
+                    <p className="text-[13px] font-medium text-white">Your Tip Page</p>
+                    <p className="text-[11px] text-gray-500 mt-0.5">
+                      View your specific tip page to test your selected and uploaded meme sounds.
+                    </p>
+                  </div>
+                  <a
+                    href={`/${streamer.username}`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="px-4 py-2 rounded-lg bg-white/10 text-white text-[12px] font-medium hover:bg-white/20 transition-colors flex items-center gap-1.5"
+                  >
+                    Open Tip Page ↗
+                  </a>
+                </div>
+              )}
             </div>
           )}
 

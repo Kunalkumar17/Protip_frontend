@@ -31,132 +31,28 @@ useEffect(() => {
 
   const [activeTab, setActiveTab] = useState("chat");
   const [selectedMemeSound, setSelectedMemeSound] = useState(null);
+  const [memeSounds, setMemeSounds] = useState([]);
 
   const isMemeSoundSelected =
   activeTab === "sounds" && selectedMemeSound !== null;
 
-const memeSounds = [
-  {
-    id: "eheh",
-    name: "Eheh",
-    file: "/sounds/eheh.mp3",
-  },
-  {
-    id: "gayecho",
-    name: "Gay Echo",
-    file: "/sounds/gayecho.mp3",
-  },
-  {
-    id: "mommyhorror",
-    name: "Mommy Horror",
-    file: "/sounds/mommyhorror.mp3",
-  },
-  {
-    id: "seeyou",
-    name: "I See You Horror",
-    file: "/sounds/seeyou.mp3",
-  },
-  {
-    id: "emotionalsound",
-    name: "emotionalsound",
-    file: "/sounds/emotionalsound.mp3",
-  },
-  {
-    id: "faaah",
-    name: "faaah",
-    file: "/sounds/faaah.mp3",
-  },
-  {
-    id: "aayein",
-    name: "aayein",
-    file: "/sounds/aayein.mp3",
-  },
-  {
-    id: "snore",
-    name: "snore",
-    file: "/sounds/snore.mp3",
-  },
-  {
-    id: "kuchupuchu",
-    name: "Kuchu Puchu",
-    file: "/sounds/kuchupuchu.mp3",
-  },
-  {
-    id: "RazeUlt",
-    name: "Raze Ult",
-    file: "/sounds/RazeUlt.mp3",
-  },
-  {
-    id: "valorantteleporter",
-    name: "Valorant Teleporter",
-    file: "/sounds/valorantteleporter.mp3",
-  },
-  {
-    id: "weeeee",
-    name: "Weeeee",
-    file: "/sounds/weeeee.mp3",
-  },
-  {
-    id: "knock",
-    name: "Knock",
-    file: "/sounds/knock.mp3",
-  },
-  {
-    id: "gareeb",
-    name: "Gareeb",
-    file: "/sounds/gareeb.mp3",
-  },
-  {
-    id: "doglaugh",
-    name: "Dog Laugh",
-    file: "/sounds/doglaugh.mp3",
-  },
-  {
-    id: "vasteganahoeyin",
-    name: "Vastega Na Hoeyin",
-    file: "/sounds/vasteganahoeyin.mp3",
-  },
-  {
-    id: "ladkitumbhotboltiho",
-    name: "Ladki Tumbhot Bolti Ho",
-    file: "/sounds/ladkitumbhotboltiho.mp3",
-  },
-  {
-    id: "meowghopghop",
-    name: "Meow Ghop Ghop",
-    file: "/sounds/meowghopghop.mp3",
-  },
-  {
-    id: "polsagyipols",
-    name: "Pol sagyi Pols",
-    file: "/sounds/polsagyipols.mp3",
-  },
-  {
-    id: "nanana",
-    name: "Na na na naaa",
-    file: "/sounds/nanana.mp3",
-  },
-  {
-    id: "aisahaikya",
-    name: "Aisa Hai kya",
-    file: "/sounds/aisahaikya.mp3",
-  },
-  {
-    id: "alelele",
-    name: "Alelele",
-    file: "/sounds/alelele.mp3",
-  },
-  {
-    id: "heyprabhu",
-    name: "Hey Prabhu",
-    file: "/sounds/heyprabhu.mp3",
-  },
-  {
-    id: "takleff",
-    name: "Takleff",
-    file: "/sounds/takleff.mp3",
-  },
-];
+  // Fetch this streamer's meme sounds from the API
+  useEffect(() => {
+    const fetchSounds = async () => {
+      try {
+        const res = await fetch(
+          `${backendUrl}/auth/streamer-sounds?username=${encodeURIComponent(streamerSlug)}`
+        );
+        const data = await res.json();
+        if (res.ok && Array.isArray(data)) {
+          setMemeSounds(data);
+        }
+      } catch (err) {
+        console.error("Failed to load meme sounds:", err);
+      }
+    };
+    if (streamerSlug) fetchSounds();
+  }, [streamerSlug, backendUrl]);
 
 
 const playMemeSound = (soundId) => {
@@ -174,7 +70,11 @@ const playMemeSound = (soundId) => {
   }
 
   // Create the new sound
-  const audio = new Audio(sound.file);
+  const audioUrl = sound.file.startsWith("/uploads/")
+    ? `${backendUrl}${sound.file}`
+    : sound.file;
+
+  const audio = new Audio(audioUrl);
   audio.volume = 0.5;
 
   currentMemeAudio.current = audio;
@@ -421,8 +321,10 @@ const fireConfetti = () => {
 
             {/* Channel Info */}
             <div className="ml-5 text-white drop-shadow-lg">
-              <h2 className="text-xl font-bold leading-tight">Berry</h2>
-              <p className="text-xs opacity-90">@911_Berry • 21K subscribers</p>
+              <h2 className="text-xl font-bold leading-tight capitalize">
+                {streamerSlug || "Berry"}
+              </h2>
+              <p className="text-xs opacity-90">@{streamerSlug || "911_Berry"}</p>
             </div>
 
           </div>
@@ -440,7 +342,7 @@ const fireConfetti = () => {
             </div>
             <div>
               <h1 className="text-2xl font-bold bg-gradient-to-r from-pink-500 to-purple-500 bg-clip-text text-transparent">
-                Send a Berry
+                {streamerSlug && streamerSlug !== "berry" ? `Tip ${streamerSlug.charAt(0).toUpperCase() + streamerSlug.slice(1)}` : "Send a Berry"}
               </h1>
               <p className="text-sm text-gray-500">Support the stream</p>
             </div>
@@ -599,7 +501,7 @@ const fireConfetti = () => {
                     {sound.name}
                   </p>
                   <p className="text-[10px] text-gray-500">
-                    Meme Sound
+                    {sound.isCustom ? "Custom Sound" : "Meme Sound"}
                   </p>
                 </div>
               </div>

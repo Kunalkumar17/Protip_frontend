@@ -328,6 +328,7 @@ export default function AlertOverlay() {
   const nextTimerRef = useRef(null);
   const emojiNamesRef = useRef(null);
   const emojiPromiseRef = useRef(null);
+  const customSoundsMapRef = useRef({});
 
   // /berry/alert -> berry
   const streamerSlug = window.location.pathname
@@ -337,6 +338,28 @@ export default function AlertOverlay() {
     .trim();
 
   const backendUrl = (import.meta.env.VITE_BACKEND_URL || "").replace(/\/$/, "");
+
+  useEffect(() => {
+    if (!streamerSlug || !backendUrl) return;
+    const fetchStreamerSounds = async () => {
+      try {
+        const res = await fetch(`${backendUrl}/auth/streamer-sounds?username=${encodeURIComponent(streamerSlug)}`);
+        const data = await res.json();
+        if (res.ok && Array.isArray(data)) {
+          const map = {};
+          data.forEach((s) => {
+            if (s && s.id && s.file) {
+              map[s.id] = s.file;
+            }
+          });
+          customSoundsMapRef.current = map;
+        }
+      } catch (err) {
+        console.warn("Could not load streamer sounds for overlay:", err);
+      }
+    };
+    fetchStreamerSounds();
+  }, [streamerSlug, backendUrl]);
 
   const getAzureToken = useCallback(async () => {
     const now = Date.now();
@@ -393,11 +416,15 @@ export default function AlertOverlay() {
   }, []);
 
   const playMemeSound = useCallback((soundId) => {
-    const soundPath = MEME_SOUNDS[soundId];
+    let soundPath = customSoundsMapRef.current[soundId] || MEME_SOUNDS[soundId];
 
     if (!soundPath) {
       console.error("Sound not found for ID:", soundId);
       return Promise.resolve();
+    }
+
+    if (soundPath.startsWith("/uploads/")) {
+      soundPath = `${backendUrl}${soundPath}`;
     }
 
     if (currentMemeAudioRef.current) {
@@ -423,7 +450,7 @@ export default function AlertOverlay() {
         finish();
       });
     });
-  }, []);
+  }, [backendUrl]);
 
   const speakTip = useCallback(
     async (currentTip) => {
